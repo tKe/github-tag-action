@@ -33,7 +33,7 @@ jobs:
 
       - name: Autotag
         id: tag
-        uses: nickkostov/github-tag-action@master
+        uses: tKe/github-tag-action@master
         with:
           release_branches: master
           default_bump: patch

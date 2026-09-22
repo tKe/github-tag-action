@@ -17,7 +17,7 @@ jobs:
       - uses: actions/checkout@v6
       - name: Bump version and push tag
         id: tag_version
-        uses: nickkostov/github-tag-action@v6.2
+        uses: tKe/github-tag-action@master # pin to a release tag/SHA once one exists
         with:
           github_token: ${{ secrets.GITHUB_TOKEN }}
       - name: Create a GitHub release

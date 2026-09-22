@@ -1,6 +1,6 @@
 name: "GitHub Tagging"
 description: "Bump and push git tag on merge"
-author: "Mathieu Dutour"
+author: "tKe"
 outputs:
   new_tag:
     description: "Generated tag"

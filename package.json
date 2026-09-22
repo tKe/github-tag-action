@@ -12,7 +12,7 @@
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/mathieudutour/github-tag-action.git"
+    "url": "git+https://github.com/tKe/github-tag-action.git"
   },
   "keywords": [
     "actions",
@@ -22,7 +22,7 @@
   "engines": {
     "node": ">=24"
   },
-  "author": "Mathieu Dutour",
+  "author": "tKe",
   "license": "MIT",
   "dependencies": {
     "@actions/core": "^3.0.0",
