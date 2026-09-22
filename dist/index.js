@@ -70815,22 +70815,37 @@ function gitDiffTreeNameOnly(args) {
         stdio: ['ignore', 'pipe', 'ignore'],
     });
 }
+function getParents(sha) {
+    return (0,external_node_child_process_namespaceObject.execFileSync)('git', ['rev-parse', `${sha}^@`], {
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'ignore'],
+    })
+        .split('\n')
+        .map((s) => s.trim())
+        .filter((s) => s !== '');
+}
 function getLocalCommitFiles(sha) {
+    const parents = getParents(sha);
     let output;
-    try {
-        // `git diff-tree <sha>` alone shows nothing for a merge commit unless
-        // -m/-c/--cc is passed. Diffing explicitly against the first parent instead
-        // sidesteps that special-casing entirely (works identically for ordinary
-        // and merge commits) and captures every file that differs between the
-        // pre-merge and post-merge tree, regardless of which parent(s) - including
-        // octopus merges - contributed it.
-        output = gitDiffTreeNameOnly([`${sha}^`, sha]);
-    }
-    catch {
-        // `<sha>^` doesn't resolve for a root commit (no parent) - fall back to
-        // diffing against the empty tree instead, matching the file list a root
-        // commit would report on its own.
+    if (parents.length === 0) {
+        // Root commit (no parents) - diff against the empty tree.
         output = gitDiffTreeNameOnly(['--root', sha]);
+    }
+    else if (parents.length === 1) {
+        output = gitDiffTreeNameOnly([parents[0], sha]);
+    }
+    else {
+        // Merge commit (2+ parents, including octopus). `git diff-tree <sha>`
+        // alone shows nothing for a merge unless -m/-c/--cc is passed, and
+        // diffing against a single parent (e.g. always the first) is
+        // order-dependent: which files show up depends on which parent git
+        // happened to record first, not on anything meaningful about the merge -
+        // a merge with reversed parents but identical content reports a
+        // different (and equally arbitrary) file list. Diff against the
+        // merge-base of *all* parents instead: this captures every file that
+        // differs from the pre-divergence state, independent of parent order.
+        const mergeBase = (0,external_node_child_process_namespaceObject.execFileSync)('git', ['merge-base', '--octopus', ...parents], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+        output = gitDiffTreeNameOnly([mergeBase, sha]);
     }
     return output
         .split('\n')
