@@ -5,6 +5,9 @@ on:
     branches:
       - master
 
+permissions:
+  contents: write
+
 jobs:
   test:
     runs-on: ubuntu-latest
@@ -13,20 +16,12 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version-file: package.json
-                
+
       - run: npm ci
       - run: npm run test
       - run: npm run check
       - run: npm run build
-      - name: Get Bot App Token
-        uses: actions/create-github-app-token@v3.2.0
-        id: app_token
-        with:
-          client-id: ${{ vars.GH_APP_ID }}
-          private-key: ${{ secrets.GH_APP_PRIVATE_KEY }}
-      - uses: actions/checkout@v6
-        with:
-          token: ${{ steps.app_token.outputs.token }}
+
       - run: |
           git config user.name 'github-actions[bot]'
           git config user.email 'github-actions[bot]@users.noreply.github.com'
@@ -37,8 +32,37 @@ jobs:
         with:
           release_branches: master
           default_bump: patch
-          github_token: ${{ steps.app_token.outputs.token }}
+          github_token: ${{ github.token }}
+
+      - name: Create Release
+        if: steps.tag.outputs.new_tag != ''
+        uses: ncipollo/release-action@v1
+        with:
+          allowUpdates: true
+          tag: ${{ steps.tag.outputs.new_tag }}
+          name: Release ${{ steps.tag.outputs.new_tag }}
+          body: ${{ steps.tag.outputs.changelog }}
+          token: ${{ github.token }}
+
+      - name: Update floating major/minor tags
+        # Skip for prereleases - a `@v1` pin should never land on an unstable version.
+        if: steps.tag.outputs.new_tag != '' && !startsWith(steps.tag.outputs.release_type, 'pre')
+        run: |
+          # Assumes the default tag_prefix ("v") - update this if tag_prefix is ever overridden above.
+          prefix="v"
+          version="${NEW_TAG#$prefix}"
+          major="${version%%.*}"
+          rest="${version#*.}"
+          minor="${rest%%.*}"
+
+          git tag -f "${prefix}${major}" "$GITHUB_SHA"
+          git tag -f "${prefix}${major}.${minor}" "$GITHUB_SHA"
+          git push origin "refs/tags/${prefix}${major}" "refs/tags/${prefix}${major}.${minor}" --force
+        env:
+          NEW_TAG: ${{ steps.tag.outputs.new_tag }}
+
       - name: Write summary
+        if: steps.tag.outputs.new_tag != ''
         run: |
           echo "## Release ${{ steps.tag.outputs.new_tag }}" >> $GITHUB_STEP_SUMMARY
           echo "" >> $GITHUB_STEP_SUMMARY

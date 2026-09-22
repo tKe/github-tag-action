@@ -11,4 +11,5 @@
 /*.md
 *.gitignore
 *.prettierignore
+*.npmrc
 LICENSE
