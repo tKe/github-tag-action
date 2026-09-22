@@ -63,6 +63,15 @@ export async function compareCommits(baseRef: string, headRef: string) {
   );
 }
 
+export async function getCommitFiles(sha: string): Promise<string[]> {
+  const octokit = getOctokitSingleton();
+  const response = await octokit.rest.repos.getCommit({
+    ...context.repo,
+    ref: sha,
+  });
+  return (response.data.files ?? []).map((file) => file.filename);
+}
+
 export async function createTag(
   newTag: string,
   createAnnotatedTag: boolean,

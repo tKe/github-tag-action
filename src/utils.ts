@@ -11,8 +11,13 @@ const DEFAULT_RELEASE_TYPES = [
   'prerelease',
 ];
 
-import { compareCommits, listTags } from './github.js';
+import { compareCommits, getCommitFiles, listTags } from './github.js';
 import { defaultChangelogRules } from './defaults.js';
+import {
+  getLocalCommitFiles,
+  isLocalGitRepo,
+  matchesPathFilter,
+} from './pathFilter.js';
 
 type Tags = Awaited<ReturnType<typeof listTags>>;
 type Commits = Awaited<ReturnType<typeof compareCommits>>;
@@ -50,15 +55,61 @@ export async function getValidTags(
 export async function getCommits(
   baseRef: string,
   headRef: string,
+  pathFilter: string[] = [],
 ): Promise<{ message: string; hash: string | null }[]> {
   const commits = await compareCommits(baseRef, headRef);
 
-  return commits
-    .filter((commit: Commits[number]) => !!commit.commit.message)
-    .map((commit: Commits[number]) => ({
+  const withMessages = commits.filter(
+    (commit: Commits[number]) => !!commit.commit.message,
+  );
+
+  if (pathFilter.length === 0) {
+    return withMessages.map((commit: Commits[number]) => ({
       message: commit.commit.message,
       hash: commit.sha,
     }));
+  }
+
+  core.info(
+    `Will filter commits based on path patterns: ${pathFilter.join(', ')}`,
+  );
+  const useLocalGit = isLocalGitRepo();
+  if (useLocalGit) {
+    core.info(
+      'Using the local git checkout to determine which files each commit touched.',
+    );
+  } else {
+    core.info(
+      'No local git checkout found, falling back to the GitHub API to determine which files each commit touched.',
+    );
+  }
+
+  const result: { message: string; hash: string | null }[] = [];
+  for (const commit of withMessages as Commits[number][]) {
+    let files: string[] | null = null;
+    if (useLocalGit) {
+      try {
+        files = getLocalCommitFiles(commit.sha);
+      } catch {
+        core.info(
+          `Commit ${commit.sha} isn't available in the local git history (likely a shallow checkout), falling back to the GitHub API for this commit.`,
+        );
+      }
+    }
+    if (files === null) {
+      files = await getCommitFiles(commit.sha);
+    }
+
+    if (files.some((file) => matchesPathFilter(file, pathFilter))) {
+      result.push({ message: commit.commit.message, hash: commit.sha });
+    } else {
+      core.debug(
+        `[SKIP] Commit ${commit.sha} doesn't touch any file matching the path filter.`,
+      );
+    }
+  }
+
+  return result;
 }
 
 export function getBranchFromRef(ref: string) {

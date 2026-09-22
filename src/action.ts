@@ -33,6 +33,11 @@ export default async function main() {
   const customReleaseRules = core.getInput('custom_release_rules');
   const shouldFetchAllTags = core.getInput('fetch_all_tags');
   const commitSha = core.getInput('commit_sha');
+  const pathFilter = core
+    .getInput('path_filter')
+    .split('\n')
+    .map((p) => p.trim())
+    .filter((p) => p !== '');
 
   let mappedReleaseRules;
   if (customReleaseRules) {
@@ -86,7 +91,7 @@ export default async function main() {
   let newVersion: string;
 
   if (customTag) {
-    commits = await getCommits(latestTag.commit.sha, commitRef);
+    commits = await getCommits(latestTag.commit.sha, commitRef, pathFilter);
 
     core.setOutput('release_type', 'custom');
     newVersion = customTag;
@@ -122,7 +127,7 @@ export default async function main() {
     core.setOutput('previous_version', previousVersion.version);
     core.setOutput('previous_tag', previousTag.name);
 
-    commits = await getCommits(previousTag.commit.sha, commitRef);
+    commits = await getCommits(previousTag.commit.sha, commitRef, pathFilter);
 
     let bump = await analyzeCommits(
       {

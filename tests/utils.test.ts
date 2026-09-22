@@ -1,11 +1,13 @@
 import * as utils from '../src/utils';
-import { getValidTags } from '../src/utils';
+import { getCommits, getValidTags } from '../src/utils';
 import * as core from '@actions/core';
 import * as github from '../src/github';
+import * as pathFilter from '../src/pathFilter';
 import { defaultChangelogRules } from '../src/defaults';
 
 jest.spyOn(core, 'debug').mockImplementation(() => {});
 jest.spyOn(core, 'warning').mockImplementation(() => {});
+jest.spyOn(core, 'info').mockImplementation(() => {});
 
 const regex = /^v/;
 
@@ -296,6 +298,87 @@ describe('utils', () => {
        */
       expect(result).toContainEqual(mappedReleaseRules[0]);
       expect(result).not.toContainEqual(mappedReleaseRules[1]);
+    });
+  });
+
+  describe('getCommits with path_filter', () => {
+    const testCommits = [
+      { sha: 'sha-a', commit: { message: 'feat: in-scope change' } },
+      { sha: 'sha-b', commit: { message: 'feat: unrelated module change' } },
+    ];
+
+    afterEach(() => {
+      jest.restoreAllMocks();
+    });
+
+    it('returns all commits when no path_filter is provided', async () => {
+      jest.spyOn(github, 'compareCommits').mockResolvedValue(testCommits);
+
+      const commits = await getCommits('base', 'head');
+
+      expect(commits).toHaveLength(2);
+    });
+
+    it('filters commits using the local git checkout when available', async () => {
+      jest.spyOn(github, 'compareCommits').mockResolvedValue(testCommits);
+      jest.spyOn(pathFilter, 'isLocalGitRepo').mockReturnValue(true);
+      const getLocalCommitFiles = jest
+        .spyOn(pathFilter, 'getLocalCommitFiles')
+        .mockImplementation((sha: string) =>
+          sha === 'sha-a'
+            ? ['packages/foo/index.ts']
+            : ['packages/bar/index.ts'],
+        );
+      const getCommitFiles = jest.spyOn(github, 'getCommitFiles');
+
+      const commits = await getCommits('base', 'head', ['packages/foo/**']);
+
+      expect(commits).toEqual([
+        { message: 'feat: in-scope change', hash: 'sha-a' },
+      ]);
+      expect(getLocalCommitFiles).toHaveBeenCalledTimes(2);
+      expect(getCommitFiles).not.toHaveBeenCalled();
+    });
+
+    it('falls back to the GitHub API when there is no local git checkout', async () => {
+      jest.spyOn(github, 'compareCommits').mockResolvedValue(testCommits);
+      jest.spyOn(pathFilter, 'isLocalGitRepo').mockReturnValue(false);
+      const getCommitFiles = jest
+        .spyOn(github, 'getCommitFiles')
+        .mockImplementation(async (sha: string) =>
+          sha === 'sha-a'
+            ? ['packages/foo/index.ts']
+            : ['packages/bar/index.ts'],
+        );
+
+      const commits = await getCommits('base', 'head', ['packages/foo/**']);
+
+      expect(commits).toEqual([
+        { message: 'feat: in-scope change', hash: 'sha-a' },
+      ]);
+      expect(getCommitFiles).toHaveBeenCalledTimes(2);
+    });
+
+    it('falls back to the API for a commit missing from a shallow local checkout', async () => {
+      jest.spyOn(github, 'compareCommits').mockResolvedValue(testCommits);
+      jest.spyOn(pathFilter, 'isLocalGitRepo').mockReturnValue(true);
+      jest.spyOn(pathFilter, 'getLocalCommitFiles').mockImplementation(() => {
+        throw new Error('fatal: bad object (shallow checkout)');
+      });
+      const getCommitFiles = jest
+        .spyOn(github, 'getCommitFiles')
+        .mockImplementation(async (sha: string) =>
+          sha === 'sha-a'
+            ? ['packages/foo/index.ts']
+            : ['packages/bar/index.ts'],
+        );
+
+      const commits = await getCommits('base', 'head', ['packages/foo/**']);
+
+      expect(commits).toEqual([
+        { message: 'feat: in-scope change', hash: 'sha-a' },
+      ]);
+      expect(getCommitFiles).toHaveBeenCalledTimes(2);
     });
   });
 });

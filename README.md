@@ -61,6 +61,27 @@ jobs:
     1. `hotfix:patch,pre-feat:preminor`,
     2. `bug:patch:Bug Fixes,chore:patch:Chores`
 
+#### Filter commits by path
+
+- **path_filter** _(optional)_ - Newline-separated, ordered list of glob patterns (e.g. `packages/my-module/**`), evaluated `.gitignore`-style (compatible with [`tj-actions/changed-files`](https://github.com/tj-actions/changed-files)): a leading `!` excludes files matched by an earlier pattern, and later patterns override earlier ones for files they match. When set, only commits that end up with at least one matching file are considered for the bump/changelog calculation. Leave empty (default) to consider all commits regardless of the files they touch.
+
+  Useful in monorepos, to avoid a commit in an unrelated module triggering an unwanted version bump for a module it doesn't actually affect.
+
+  Determines each commit's changed files from the local git checkout when available (this action already requires a full checkout to push a tag, so no extra `fetch-depth` configuration should be needed), falling back to an extra GitHub API call per commit otherwise.
+
+  __Example__:
+  ```yaml
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: tKe/github-tag-action@v1
+        with:
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          path_filter: |
+            packages/my-module/**
+            !**/*.md
+  ```
+
 #### Debugging
 
 - **dry_run** _(optional)_ - Do not perform tagging, just calculate next version and changelog, then exit
