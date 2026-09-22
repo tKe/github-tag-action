@@ -70809,8 +70809,30 @@ function isLocalGitRepo() {
         return false;
     }
 }
+function gitDiffTreeNameOnly(args) {
+    return (0,external_node_child_process_namespaceObject.execFileSync)('git', ['diff-tree', '--no-commit-id', '--name-only', '-r', ...args], {
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'ignore'],
+    });
+}
 function getLocalCommitFiles(sha) {
-    return (0,external_node_child_process_namespaceObject.execFileSync)('git', ['diff-tree', '--no-commit-id', '--name-only', '-r', sha], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })
+    let output;
+    try {
+        // `git diff-tree <sha>` alone shows nothing for a merge commit unless
+        // -m/-c/--cc is passed. Diffing explicitly against the first parent instead
+        // sidesteps that special-casing entirely (works identically for ordinary
+        // and merge commits) and captures every file that differs between the
+        // pre-merge and post-merge tree, regardless of which parent(s) - including
+        // octopus merges - contributed it.
+        output = gitDiffTreeNameOnly([`${sha}^`, sha]);
+    }
+    catch {
+        // `<sha>^` doesn't resolve for a root commit (no parent) - fall back to
+        // diffing against the empty tree instead, matching the file list a root
+        // commit would report on its own.
+        output = gitDiffTreeNameOnly(['--root', sha]);
+    }
+    return output
         .split('\n')
         .map((f) => f.trim())
         .filter((f) => f !== '');
