@@ -47,13 +47,20 @@ export async function compareCommits(baseRef: string, headRef: string) {
   const octokit = getOctokitSingleton();
   core.debug(`Comparing commits (${baseRef}...${headRef})`);
 
-  const commits = await octokit.rest.repos.compareCommits({
-    ...context.repo,
-    base: baseRef,
-    head: headRef,
-  });
-
-  return commits.data.commits;
+  // compareCommits (and the GitHub compare API generally) silently truncates
+  // at 250 commits with no way to page further. compareCommitsWithBasehead
+  // is one of octokit's known paginating endpoints (it follows the
+  // response's Link header), so use octokit.paginate to walk every page
+  // instead of handling ranges larger than that.
+  return octokit.paginate(
+    'GET /repos/{owner}/{repo}/compare/{basehead}',
+    {
+      ...context.repo,
+      basehead: `${baseRef}...${headRef}`,
+      per_page: 100,
+    },
+    (response) => response.data.commits,
+  );
 }
 
 export async function createTag(
