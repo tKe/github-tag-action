@@ -217,6 +217,257 @@ describe('github-tag-action', () => {
     });
   });
 
+  describe('allow_ticket_prefix input', () => {
+    const validTags = [
+      {
+        name: 'v1.2.3',
+        commit: { sha: '012345', url: '' },
+        zipball_url: '',
+        tarball_url: 'string',
+        node_id: 'string',
+      },
+    ];
+
+    it('does not recognize a ticket-prefixed header by default', async () => {
+      /*
+       * Given
+       */
+      const commits = [
+        { message: 'PROJ-123 feat: add new capability', hash: null },
+      ];
+      jest
+        .spyOn(utils, 'getCommits')
+        .mockImplementation(async (sha) => commits);
+      jest
+        .spyOn(utils, 'getValidTags')
+        .mockImplementation(async () => validTags);
+
+      /*
+       * When
+       */
+      await action();
+
+      /*
+       * Then
+       */
+      // Not recognized as feat -> falls back to default_bump (patch), not minor.
+      expect(mockCreateTag).toHaveBeenCalledWith(
+        'v1.2.4',
+        expect.any(Boolean),
+        expect.any(String),
+      );
+    });
+
+    it('recognizes a ticket-prefixed header when allow_ticket_prefix is true', async () => {
+      /*
+       * Given
+       */
+      setInput('allow_ticket_prefix', 'true');
+      const commits = [
+        { message: 'PROJ-123 feat: add new capability', hash: null },
+      ];
+      jest
+        .spyOn(utils, 'getCommits')
+        .mockImplementation(async (sha) => commits);
+      jest
+        .spyOn(utils, 'getValidTags')
+        .mockImplementation(async () => validTags);
+
+      /*
+       * When
+       */
+      await action();
+
+      /*
+       * Then
+       */
+      expect(mockCreateTag).toHaveBeenCalledWith(
+        'v1.3.0',
+        expect.any(Boolean),
+        expect.any(String),
+      );
+    });
+
+    it('does not recognize a ticket-prefixed header when only unsquash_commits is true (independent of allow_ticket_prefix)', async () => {
+      /*
+       * Given
+       */
+      setInput('unsquash_commits', 'true');
+      const commits = [
+        { message: 'PROJ-123 feat: add new capability', hash: null },
+      ];
+      jest
+        .spyOn(utils, 'getCommits')
+        .mockImplementation(async (sha) => commits);
+      jest
+        .spyOn(utils, 'getValidTags')
+        .mockImplementation(async () => validTags);
+
+      /*
+       * When
+       */
+      await action();
+
+      /*
+       * Then
+       */
+      expect(mockCreateTag).toHaveBeenCalledWith(
+        'v1.2.4',
+        expect.any(Boolean),
+        expect.any(String),
+      );
+    });
+  });
+
+  describe('unsquash_commits input', () => {
+    const validTags = [
+      {
+        name: 'v1.2.3',
+        commit: { sha: '012345', url: '' },
+        zipball_url: '',
+        tarball_url: 'string',
+        node_id: 'string',
+      },
+    ];
+
+    it('does not fall back to squash bullets by default', async () => {
+      /*
+       * Given
+       */
+      const commits = [
+        {
+          message:
+            'Add new capability (#1)\n\n* feat: add new capability\n\n* chore: tidy up',
+          hash: null,
+        },
+      ];
+      jest
+        .spyOn(utils, 'getCommits')
+        .mockImplementation(async (sha) => commits);
+      jest
+        .spyOn(utils, 'getValidTags')
+        .mockImplementation(async () => validTags);
+
+      /*
+       * When
+       */
+      await action();
+
+      /*
+       * Then
+       */
+      // Header doesn't parse -> falls back to default_bump (patch), not minor.
+      expect(mockCreateTag).toHaveBeenCalledWith(
+        'v1.2.4',
+        expect.any(Boolean),
+        expect.any(String),
+      );
+    });
+
+    it('does not fall back to squash bullets when only allow_ticket_prefix is true (independent of unsquash_commits)', async () => {
+      /*
+       * Given
+       */
+      setInput('allow_ticket_prefix', 'true');
+      const commits = [
+        {
+          message:
+            'Add new capability (#1)\n\n* feat: add new capability\n\n* chore: tidy up',
+          hash: null,
+        },
+      ];
+      jest
+        .spyOn(utils, 'getCommits')
+        .mockImplementation(async (sha) => commits);
+      jest
+        .spyOn(utils, 'getValidTags')
+        .mockImplementation(async () => validTags);
+
+      /*
+       * When
+       */
+      await action();
+
+      /*
+       * Then
+       */
+      expect(mockCreateTag).toHaveBeenCalledWith(
+        'v1.2.4',
+        expect.any(Boolean),
+        expect.any(String),
+      );
+    });
+
+    it('falls back to squash bullets when the header does not parse and unsquash_commits is true', async () => {
+      /*
+       * Given
+       */
+      setInput('unsquash_commits', 'true');
+      const commits = [
+        {
+          message:
+            'Add new capability (#1)\n\n* feat: add new capability\n\n* chore: tidy up',
+          hash: null,
+        },
+      ];
+      jest
+        .spyOn(utils, 'getCommits')
+        .mockImplementation(async (sha) => commits);
+      jest
+        .spyOn(utils, 'getValidTags')
+        .mockImplementation(async () => validTags);
+
+      /*
+       * When
+       */
+      await action();
+
+      /*
+       * Then
+       */
+      expect(mockCreateTag).toHaveBeenCalledWith(
+        'v1.3.0',
+        expect.any(Boolean),
+        expect.any(String),
+      );
+    });
+
+    it('defers to a parseable squash header even when a bullet would otherwise raise the bump', async () => {
+      /*
+       * Given
+       */
+      setInput('unsquash_commits', 'true');
+      const commits = [
+        {
+          message:
+            'fix: correct rounding error (#1)\n\n* fix: correct rounding error\n\n* feat: add unrelated capability',
+          hash: null,
+        },
+      ];
+      jest
+        .spyOn(utils, 'getCommits')
+        .mockImplementation(async (sha) => commits);
+      jest
+        .spyOn(utils, 'getValidTags')
+        .mockImplementation(async () => validTags);
+
+      /*
+       * When
+       */
+      await action();
+
+      /*
+       * Then
+       */
+      // Header already parses as "fix" -> deferred to, bullets ignored -> patch, not minor.
+      expect(mockCreateTag).toHaveBeenCalledWith(
+        'v1.2.4',
+        expect.any(Boolean),
+        expect.any(String),
+      );
+    });
+  });
+
   describe('release branches', () => {
     beforeEach(() => {
       jest.clearAllMocks();

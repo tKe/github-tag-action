@@ -70999,7 +70999,87 @@ function mergeWithDefaultChangelogRules(mappedReleaseRules = []) {
     return Object.values(mergedRules).filter((rule) => !!rule.section);
 }
 
+;// CONCATENATED MODULE: ./lib/unsquash.js
+// Tolerates an optional leading ticket-style prefix (e.g. `PROJ-123 `,
+// `[PROJ-123] `) before the conventional-commit type.
+const TICKET_PREFIX_SOURCE = '(?:\\[?[A-Z][A-Z0-9]*-\\d+\\]?\\s+)?';
+// Wraps an existing conventional-commit headerPattern to also tolerate an
+// optional leading ticket-style prefix before the type. Independent of
+// unsquashing - usable on its own to recognize e.g. `PROJ-123 fix: ...` as
+// an ordinary fix, whether or not squash-commit bullet expansion is enabled.
+// Only prepends a non-capturing group, so the pattern's existing capture
+// groups (and headerCorrespondence) are unaffected.
+function withTicketPrefixTolerance(headerPattern) {
+    const source = headerPattern.source.startsWith('^')
+        ? `^${TICKET_PREFIX_SOURCE}${headerPattern.source.slice(1)}`
+        : `${TICKET_PREFIX_SOURCE}${headerPattern.source}`;
+    return new RegExp(source, headerPattern.flags);
+}
+function headerHasType(message, headerPattern) {
+    return headerPattern.test(message.split('\n')[0]);
+}
+// Extracts the bullet-listed sub-commit messages from a GitHub squash-merge
+// commit body (each squashed commit's subject/body is prefixed with `* `).
+// Strips git autosquash artifacts (amend!/fixup!/squash!) that sometimes
+// leak into an unclean squash body, and merge-conflict marker blocks
+// (`# Conflicts:` followed by `#`-prefixed file paths) that otherwise get
+// silently absorbed into whichever bullet precedes them.
+function extractBullets(message) {
+    const lines = message.split('\n');
+    const bulletIdx = [];
+    lines.forEach((l, i) => {
+        if (/^\*\s+/.test(l))
+            bulletIdx.push(i);
+    });
+    if (bulletIdx.length === 0)
+        return [];
+    const out = [];
+    for (let i = 0; i < bulletIdx.length; i++) {
+        const start = bulletIdx[i];
+        const end = i + 1 < bulletIdx.length ? bulletIdx[i + 1] : lines.length;
+        const chunk = lines
+            .slice(start, end)
+            .join('\n')
+            .replace(/^\*\s+/, '')
+            .split(/\n-{3,}\n/)[0] // drop the trailing footer/co-author block
+            .replace(/^#\s?Conflicts:\n(?:#.*\n?)*/m, '') // drop conflict-marker block
+            .trim();
+        if (chunk && !/^(amend|fixup|squash)!\s/.test(chunk))
+            out.push(chunk);
+    }
+    return out;
+}
+// Defers to a squash commit's own header whenever it already parses to a
+// real conventional-commit type (per the given headerPattern - independent
+// of whether that pattern also tolerates a ticket prefix): a human curating
+// the final squash title is treated as an authoritative recategorization of
+// the PR as a whole, not overridden by whatever types individual pre-squash
+// WIP commits happened to carry. Only falls back to the bulleted sub-commit
+// list - and only ever *adds* commits, never removes the original - when
+// the header itself carries no type at all, so a commit with real
+// information is never silently discarded, only ever recovered from having
+// none.
+function unsquashCommits(commits, headerPattern) {
+    const result = [];
+    for (const commit of commits) {
+        if (headerHasType(commit.message, headerPattern)) {
+            result.push(commit);
+            continue;
+        }
+        const bullets = extractBullets(commit.message);
+        if (bullets.length === 0) {
+            result.push(commit);
+            continue;
+        }
+        for (const message of bullets) {
+            result.push({ message, hash: commit.hash });
+        }
+    }
+    return result;
+}
+
 ;// CONCATENATED MODULE: ./lib/action.js
+
 
 
 
@@ -71024,10 +71104,28 @@ async function main() {
         .split('\n')
         .map((p) => p.trim())
         .filter((p) => p !== '');
+    const shouldUnsquash = /true/i.test(getInput('unsquash_commits'));
+    const allowTicketPrefix = /true/i.test(getInput('allow_ticket_prefix'));
     let mappedReleaseRules;
     if (customReleaseRules) {
         mappedReleaseRules = mapCustomReleaseRules(customReleaseRules);
     }
+    const presetConfig = src_createPreset({
+        types: mergeWithDefaultChangelogRules(mappedReleaseRules),
+    });
+    // Both unsquash_commits and allow_ticket_prefix require overriding the
+    // parser away from analyzeCommits' own default (which is otherwise
+    // conventional-changelog-angular, not the conventionalcommits preset
+    // generateNotes already uses below) - build custom parserOpts whenever
+    // either is enabled, independent of one another.
+    const customParserOpts = shouldUnsquash || allowTicketPrefix
+        ? {
+            ...presetConfig.parser,
+            headerPattern: allowTicketPrefix
+                ? withTicketPrefixTolerance(presetConfig.parser.headerPattern)
+                : presetConfig.parser.headerPattern,
+        }
+        : undefined;
     const { GITHUB_REF, GITHUB_SHA } = process.env;
     if (!GITHUB_REF) {
         setFailed('Missing GITHUB_REF.');
@@ -71055,9 +71153,13 @@ async function main() {
     const latestTag = getLatestTag(validTags, prefixRegex, tagPrefix);
     const latestPrereleaseTag = getLatestPrereleaseTag(validTags, identifier, prefixRegex);
     let commits;
+    let analysisCommits;
     let newVersion;
     if (customTag) {
         commits = await getCommits(latestTag.commit.sha, commitRef, pathFilter);
+        analysisCommits = shouldUnsquash
+            ? unsquashCommits(commits, customParserOpts.headerPattern)
+            : commits;
         setOutput('release_type', 'custom');
         newVersion = customTag;
     }
@@ -71085,12 +71187,16 @@ async function main() {
         setOutput('previous_version', previousVersion.version);
         setOutput('previous_tag', previousTag.name);
         commits = await getCommits(previousTag.commit.sha, commitRef, pathFilter);
+        analysisCommits = shouldUnsquash
+            ? unsquashCommits(commits, customParserOpts.headerPattern)
+            : commits;
         let bump = await analyzeCommits({
             releaseRules: mappedReleaseRules
                 ? // analyzeCommits doesn't appreciate rules with a section /shrug
                     mappedReleaseRules.map(({ section, ...rest }) => ({ ...rest }))
                 : undefined,
-        }, { commits, logger: { log: console.info.bind(console) } });
+            parserOpts: customParserOpts,
+        }, { commits: analysisCommits, logger: { log: console.info.bind(console) } });
         // Determine if we should continue with tag creation based on main vs prerelease branch
         let shouldContinue = true;
         if (isPrerelease) {
@@ -71137,14 +71243,11 @@ async function main() {
     const newTag = `${tagPrefix}${newVersion}`;
     info(`New tag after applying prefix is ${newTag}.`);
     setOutput('new_tag', newTag);
-    const presetConfig = src_createPreset({
-        types: mergeWithDefaultChangelogRules(mappedReleaseRules),
-    });
     const changelog = await generateNotes({
-        parserOpts: presetConfig.parser,
+        parserOpts: customParserOpts ?? presetConfig.parser,
         writerOpts: presetConfig.writer,
     }, {
-        commits,
+        commits: analysisCommits,
         cwd: process.cwd(),
         logger: { log: console.info.bind(console) },
         options: {

@@ -9,11 +9,27 @@ async function analyzeCommits(pluginConfig, context) {
     { type: 'fix', release: 'patch' },
     { type: 'perf', release: 'patch' },
   ];
+  const headerPattern =
+    pluginConfig.parserOpts && pluginConfig.parserOpts.headerPattern;
+
+  function commitType(msg) {
+    if (headerPattern) {
+      const match = headerPattern.exec(msg.split('\n')[0]);
+      return match ? match[1] : null;
+    }
+    // Fallback used only when no parserOpts are supplied - mirrors the
+    // action's own default (no preset passed to analyzeCommits).
+    for (const rule of rules) {
+      if (rule.type && msg.startsWith(rule.type + ':')) return rule.type;
+    }
+    return null;
+  }
 
   let bump = null;
   for (const commit of context.commits || []) {
     const msg = commit.message || '';
     const isBreaking = msg.includes('BREAKING CHANGE');
+    const type = commitType(msg);
 
     for (const rule of rules) {
       if (rule.breaking && isBreaking) {
@@ -22,7 +38,7 @@ async function analyzeCommits(pluginConfig, context) {
         }
         break;
       }
-      if (rule.type && msg.startsWith(rule.type + ':')) {
+      if (rule.type && type === rule.type) {
         if (!bump || dominated[rule.release] > dominated[bump]) {
           bump = rule.release;
         }

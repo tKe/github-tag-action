@@ -82,6 +82,23 @@ jobs:
             !**/*.md
   ```
 
+#### Ticket prefixes and squash-merge commits
+
+- **allow_ticket_prefix** _(optional)_ - Boolean. When `true`, tolerates an optional leading ticket-style prefix (e.g. `PROJ-123 fix: ...`, `[PROJ-123] fix: ...`) before the conventional-commit type, which is otherwise unrecognized and contributes nothing to the bump/changelog. Independent of `unsquash_commits` - useful on its own for ordinary (non-squashed) commits that carry a ticket ID ahead of the type. Default: `false`.
+
+- **unsquash_commits** _(optional)_ - Boolean. When `true`, improves handling of GitHub squash-merge commits: when a squash commit's own header doesn't parse to a conventional-commit type, falls back to analyzing its bulleted sub-commit messages (GitHub's default squash-merge body format) individually instead of contributing nothing. A squash commit whose header already parses to a real type always defers to that header - the human-curated PR title/type is treated as authoritative and never overridden by individual pre-squash commit types, so this only ever *recovers* commits that currently contribute no signal at all, never discards an existing one. Combinable with, but independent of, `allow_ticket_prefix`. Default: `false`.
+
+  Enabling either input also enables the `!` breaking-change shorthand (e.g. `feat!: ...`), which `analyzeCommits` does not recognize by default.
+
+  __Example__:
+  ```yaml
+      - uses: tKe/github-tag-action@v1
+        with:
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          allow_ticket_prefix: true
+          unsquash_commits: true
+  ```
+
 #### Debugging
 
 - **dry_run** _(optional)_ - Do not perform tagging, just calculate next version and changelog, then exit

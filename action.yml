@@ -64,6 +64,14 @@ inputs:
   path_filter:
     description: "Newline-separated, ordered list of glob patterns (e.g. `packages/my-module/**`), evaluated .gitignore-style (compatible with tj-actions/changed-files) - a leading ! excludes files matched by an earlier pattern, later patterns override earlier ones. When set, only commits that end up with at least one matching file are considered for the bump/changelog calculation. Leave empty to consider all commits regardless of the files they touch. Useful in monorepos, to avoid an unrelated module's commit triggering an unwanted version bump. Uses the local git checkout to determine each commit's changed files when available (this action already requires a full checkout to push a tag), falling back to an extra GitHub API call per commit otherwise."
     required: false
+  unsquash_commits:
+    description: "Boolean. When true, improves handling of GitHub squash-merge commits: when a squash commit's own header doesn't parse to a conventional-commit type, falls back to analyzing its bulleted sub-commit messages (GitHub's default squash-merge body format) individually instead of contributing nothing. A squash commit whose header already parses to a real type always defers to that header - the human-curated PR title/type is treated as authoritative and never overridden by individual pre-squash commit types, so this only ever recovers commits that currently contribute no signal at all, never discards an existing one. Combinable with, but independent of, allow_ticket_prefix. Default: `false`."
+    required: false
+    default: "false"
+  allow_ticket_prefix:
+    description: "Boolean. When true, tolerates an optional leading ticket-style prefix (e.g. `PROJ-123 fix: ...`, `[PROJ-123] fix: ...`) before the conventional-commit type, which is otherwise unrecognized and contributes nothing. Independent of unsquash_commits - useful on its own for ordinary (non-squashed) commits that carry a ticket ID ahead of the type. Enabling either this or unsquash_commits also enables the `!` breaking-change shorthand (e.g. `feat!: ...`), which analyzeCommits does not recognize by default. Default: `false`."
+    required: false
+    default: "false"
 
 runs:
   using: "node24"

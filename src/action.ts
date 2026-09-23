@@ -15,6 +15,7 @@ import {
   mergeWithDefaultChangelogRules,
 } from './utils.js';
 import { createTag } from './github.js';
+import { unsquashCommits, withTicketPrefixTolerance } from './unsquash.js';
 
 export default async function main() {
   const defaultBump = core.getInput('default_bump') as ReleaseType | 'false';
@@ -38,11 +39,31 @@ export default async function main() {
     .split('\n')
     .map((p) => p.trim())
     .filter((p) => p !== '');
+  const shouldUnsquash = /true/i.test(core.getInput('unsquash_commits'));
+  const allowTicketPrefix = /true/i.test(core.getInput('allow_ticket_prefix'));
 
   let mappedReleaseRules;
   if (customReleaseRules) {
     mappedReleaseRules = mapCustomReleaseRules(customReleaseRules);
   }
+
+  const presetConfig = conventionalChangelogConventionalcommits({
+    types: mergeWithDefaultChangelogRules(mappedReleaseRules),
+  });
+  // Both unsquash_commits and allow_ticket_prefix require overriding the
+  // parser away from analyzeCommits' own default (which is otherwise
+  // conventional-changelog-angular, not the conventionalcommits preset
+  // generateNotes already uses below) - build custom parserOpts whenever
+  // either is enabled, independent of one another.
+  const customParserOpts =
+    shouldUnsquash || allowTicketPrefix
+      ? {
+          ...presetConfig.parser,
+          headerPattern: allowTicketPrefix
+            ? withTicketPrefixTolerance(presetConfig.parser.headerPattern)
+            : presetConfig.parser.headerPattern,
+        }
+      : undefined;
 
   const { GITHUB_REF, GITHUB_SHA } = process.env;
 
@@ -87,11 +108,15 @@ export default async function main() {
   );
 
   let commits: Awaited<ReturnType<typeof getCommits>>;
+  let analysisCommits: Awaited<ReturnType<typeof getCommits>>;
 
   let newVersion: string;
 
   if (customTag) {
     commits = await getCommits(latestTag.commit.sha, commitRef, pathFilter);
+    analysisCommits = shouldUnsquash
+      ? unsquashCommits(commits, customParserOpts!.headerPattern)
+      : commits;
 
     core.setOutput('release_type', 'custom');
     newVersion = customTag;
@@ -128,6 +153,9 @@ export default async function main() {
     core.setOutput('previous_tag', previousTag.name);
 
     commits = await getCommits(previousTag.commit.sha, commitRef, pathFilter);
+    analysisCommits = shouldUnsquash
+      ? unsquashCommits(commits, customParserOpts!.headerPattern)
+      : commits;
 
     let bump = await analyzeCommits(
       {
@@ -135,8 +163,9 @@ export default async function main() {
           ? // analyzeCommits doesn't appreciate rules with a section /shrug
             mappedReleaseRules.map(({ section, ...rest }) => ({ ...rest }))
           : undefined,
+        parserOpts: customParserOpts,
       },
-      { commits, logger: { log: console.info.bind(console) } },
+      { commits: analysisCommits, logger: { log: console.info.bind(console) } },
     );
 
     // Determine if we should continue with tag creation based on main vs prerelease branch
@@ -197,17 +226,13 @@ export default async function main() {
   core.info(`New tag after applying prefix is ${newTag}.`);
   core.setOutput('new_tag', newTag);
 
-  const presetConfig = conventionalChangelogConventionalcommits({
-    types: mergeWithDefaultChangelogRules(mappedReleaseRules),
-  });
-
   const changelog = await generateNotes(
     {
-      parserOpts: presetConfig.parser,
+      parserOpts: customParserOpts ?? presetConfig.parser,
       writerOpts: presetConfig.writer,
     },
     {
-      commits,
+      commits: analysisCommits,
       cwd: process.cwd(),
       logger: { log: console.info.bind(console) },
       options: {
