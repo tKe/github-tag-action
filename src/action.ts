@@ -127,6 +127,15 @@ export default async function main() {
   core.setOutput('previous_version', previousVersion);
   core.setOutput('latest_release_tag', latest.name);
   core.setOutput('latest_release_version', stableVersion);
+  // Tags are sorted highest first, so this picks the highest version on the commit.
+  const existingTag = tags.find((tag) =>
+    tag.commit.sha.toLowerCase().startsWith(commitRef.toLowerCase())
+  );
+  core.setOutput('existing_tag', existingTag?.name ?? '');
+  core.setOutput(
+    'existing_version',
+    existingTag?.name.replace(prefixRegex, '') ?? ''
+  );
   const rawCommits = await getCommits(previous.commit.sha, commitRef);
   const rules = mapCustomReleaseRules(core.getInput('custom_release_rules'));
   const config = await commitConfig(rules);

@@ -14,6 +14,10 @@ outputs:
     description: 'Generated tag'
   new_version:
     description: 'Generated tag without the prefix'
+  existing_tag:
+    description: 'Highest tag in the selected tag stream already pointing at the target commit, or empty if none'
+  existing_version:
+    description: "existing_tag without the prefix, or empty if none. `new_version || existing_version` is the target commit's version when it has one; both are empty when no tag is on the commit and no version was calculated, e.g. all commits since the previous tag were skipped."
   previous_tag:
     description: 'Previous tag (or `0.0.0`)'
   previous_version:

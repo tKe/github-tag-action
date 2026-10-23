@@ -76,6 +76,8 @@ jobs:
 
 - **new_tag** - The value of the newly calculated tag. Note that if there hasn't been any new commit, this will be `undefined`.
 - **new_version** - The value of the newly created tag without the prefix. Note that if there hasn't been any new commit, this will be `undefined`.
+- **existing_tag** - The highest tag in the selected tag stream (`tag_prefix`, `tag_search_pattern`) that points at the target commit itself, or empty if there is none. Set whether or not a new version is calculated.
+- **existing_version** - The value of `existing_tag` without the prefix. Unlike `previous_version`, it never comes from an earlier commit. An empty `new_version` does not by itself mean the target commit is tagged: it is also empty when every commit since the previous tag is skipped (`path_filter`, `scopes`, `ignore_keywords`) or the bump is `false`, and then `existing_version` is empty too. `${{ steps.tag.outputs.new_version || steps.tag.outputs.existing_version }}` is therefore the target commit's version when it has one, and empty otherwise.
 - **previous_tag** - The value of the previous tag (or `v0.0.0` if none). Available with `custom_tag` too.
 - **previous_version** - The value of the previous tag (or `0.0.0` if none) without the prefix. Available with `custom_tag` too.
 - **release_type** - The computed release type (`major`, `minor`, `patch` or `custom` - can be prefixed with `pre`).

@@ -8,6 +8,8 @@ async function run() {
     for (const output of [
       'new_tag',
       'new_version',
+      'existing_tag',
+      'existing_version',
       'release_type',
       'changelog',
       'changelog_url',

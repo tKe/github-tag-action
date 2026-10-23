@@ -212,6 +212,173 @@ describe('github-tag-action', () => {
       );
       expect(mockSetFailed).not.toBeCalled();
     });
+
+    it('does output the existing version when the commit is already tagged', async () => {
+      /*
+       * Given
+       */
+      const commits: any[] = [];
+      jest
+        .spyOn(utils, 'getCommits')
+        .mockImplementation(async (sha) => commits);
+
+      const validTags = [
+        {
+          name: 'v1.2.4-rc.0',
+          commit: { sha: 'abcdef', url: '' },
+          zipball_url: '',
+          tarball_url: 'string',
+          node_id: 'string',
+        },
+        {
+          name: 'v1.2.3',
+          commit: { sha: '79e0ea271c26aa152beef77c3275ff7b8f8d8274', url: '' },
+          zipball_url: '',
+          tarball_url: 'string',
+          node_id: 'string',
+        },
+        {
+          name: 'v1.2.2',
+          commit: { sha: '79e0ea271c26aa152beef77c3275ff7b8f8d8274', url: '' },
+          zipball_url: '',
+          tarball_url: 'string',
+          node_id: 'string',
+        },
+      ];
+      jest
+        .spyOn(utils, 'getValidTags')
+        .mockImplementation(async () => validTags);
+
+      /*
+       * When
+       */
+      await action();
+
+      /*
+       * Then
+       */
+      expect(mockSetOutput).toHaveBeenCalledWith('existing_tag', 'v1.2.3');
+      expect(mockSetOutput).toHaveBeenCalledWith('existing_version', '1.2.3');
+      expect(mockSetOutput).not.toHaveBeenCalledWith(
+        'new_version',
+        expect.anything()
+      );
+      expect(mockCreateTag).not.toHaveBeenCalled();
+      expect(mockSetFailed).not.toBeCalled();
+    });
+
+    it('does match the existing tag against a short commit_sha', async () => {
+      /*
+       * Given
+       */
+      setInput('commit_sha', '79E0EA2');
+      const commits: any[] = [];
+      jest
+        .spyOn(utils, 'getCommits')
+        .mockImplementation(async (sha) => commits);
+
+      const validTags = [
+        {
+          name: 'v1.2.3',
+          commit: { sha: '79e0ea271c26aa152beef77c3275ff7b8f8d8274', url: '' },
+          zipball_url: '',
+          tarball_url: 'string',
+          node_id: 'string',
+        },
+      ];
+      jest
+        .spyOn(utils, 'getValidTags')
+        .mockImplementation(async () => validTags);
+
+      /*
+       * When
+       */
+      await action();
+
+      /*
+       * Then
+       */
+      expect(mockSetOutput).toHaveBeenCalledWith('existing_version', '1.2.3');
+      expect(mockSetFailed).not.toBeCalled();
+    });
+
+    it('does output an empty existing version when the previous tag is on another commit', async () => {
+      /*
+       * Given
+       */
+      const commits = [{ message: 'fix: this is my first fix', hash: null }];
+      jest
+        .spyOn(utils, 'getCommits')
+        .mockImplementation(async (sha) => commits);
+
+      const validTags = [
+        {
+          name: 'v1.2.3',
+          commit: { sha: '012345', url: '' },
+          zipball_url: '',
+          tarball_url: 'string',
+          node_id: 'string',
+        },
+      ];
+      jest
+        .spyOn(utils, 'getValidTags')
+        .mockImplementation(async () => validTags);
+
+      /*
+       * When
+       */
+      await action();
+
+      /*
+       * Then
+       */
+      expect(mockSetOutput).toHaveBeenCalledWith('existing_tag', '');
+      expect(mockSetOutput).toHaveBeenCalledWith('existing_version', '');
+      expect(mockSetOutput).toHaveBeenCalledWith('new_version', '1.2.4');
+      expect(mockSetFailed).not.toBeCalled();
+    });
+
+    it('does output an empty existing version when skipped commits leave nothing to bump', async () => {
+      /*
+       * Given
+       */
+      const commits = [
+        { message: 'fix: not this one [skip-release]', hash: null },
+      ];
+      jest
+        .spyOn(utils, 'getCommits')
+        .mockImplementation(async (sha) => commits);
+
+      const validTags = [
+        {
+          name: 'v1.2.3',
+          commit: { sha: '012345', url: '' },
+          zipball_url: '',
+          tarball_url: 'string',
+          node_id: 'string',
+        },
+      ];
+      jest
+        .spyOn(utils, 'getValidTags')
+        .mockImplementation(async () => validTags);
+
+      /*
+       * When
+       */
+      await action();
+
+      /*
+       * Then
+       */
+      expect(mockSetOutput).toHaveBeenCalledWith('existing_tag', '');
+      expect(mockSetOutput).toHaveBeenCalledWith('existing_version', '');
+      expect(mockSetOutput).not.toHaveBeenCalledWith(
+        'new_version',
+        expect.anything()
+      );
+      expect(mockCreateTag).not.toHaveBeenCalled();
+      expect(mockSetFailed).not.toBeCalled();
+    });
   });
 
   describe('release branches', () => {
