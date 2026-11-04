@@ -300,7 +300,11 @@ describe('utils', () => {
   });
 
   describe('filterCommits squash handling', () => {
-    const headerPattern = /^(\w*)(?:\((.*)\))?!?: (.*)$/;
+    const opts = {
+      headerPattern: /^(\w*)(?:\((.*)\))?!?: (.*)$/,
+      breakingHeaderPattern: /^(\w*)(?:\((.*)\))?!: (.*)$/,
+      noteKeywords: ['BREAKING CHANGE'],
+    };
     const noPaths: string[] = [];
     const noScopes: string[] = [];
     const noIgnore: string[] = [];
@@ -315,7 +319,7 @@ describe('utils', () => {
         noScopes,
         noIgnore,
         'fallback',
-        headerPattern
+        opts
       );
       expect(result).toEqual(commits);
     });
@@ -336,10 +340,12 @@ describe('utils', () => {
         noScopes,
         noIgnore,
         'fallback',
-        headerPattern
+        opts
       );
 
-      expect(result).toEqual([{ message, hash: 'sha1' }]);
+      expect(result).toEqual([
+        { message: 'fix: processing step execution bugs (#252)', hash: 'sha1' },
+      ]);
     });
 
     it('falls back to bulleted sub-commits when the header does not parse', async () => {
@@ -360,11 +366,11 @@ describe('utils', () => {
         noScopes,
         noIgnore,
         'fallback',
-        headerPattern
+        opts
       );
 
       expect(result).toEqual([
-        { message, hash: 'sha1' },
+        { message: 'Add feature X (#123)', hash: 'sha1' },
         { message: 'feat: implement X', hash: 'sha1' },
         { message: 'chore: bump vitest to match coverage', hash: 'sha1' },
         { message: 'fix: align node engine range with vitest 5', hash: 'sha1' },
@@ -391,11 +397,11 @@ describe('utils', () => {
         noScopes,
         noIgnore,
         'fallback',
-        headerPattern
+        opts
       );
 
       expect(result).toEqual([
-        { message, hash: 'sha1' },
+        { message: 'Add feature X (#123)', hash: 'sha1' },
         { message: 'feat: implement X', hash: 'sha1' },
       ]);
     });
@@ -410,7 +416,7 @@ describe('utils', () => {
         noScopes,
         noIgnore,
         'off',
-        headerPattern
+        opts
       );
 
       expect(result).toEqual([{ message, hash: 'sha1' }]);
@@ -424,12 +430,204 @@ describe('utils', () => {
         noScopes,
         noIgnore,
         'full',
-        headerPattern
+        opts
       );
       expect(result).toEqual([
-        { message, hash: 'sha1' },
+        { message: 'fix: handle X (#1)', hash: 'sha1' },
         { message: 'feat: add Y', hash: 'sha1' },
       ]);
+    });
+
+    describe('splitSquash', () => {
+      it("attributes bodies to their bullet and the separator's trailers to the squash", () => {
+        // GitHub's default squash format, modelled on a079ba4.
+        const message = [
+          'Update Node version to 20 (#202)',
+          '',
+          '* fix: update Node version to 20',
+          '',
+          '* ci: update .github/workflows/test.yml',
+          '',
+          'Co-authored-by: A <a@example.com>',
+          '',
+          '---------',
+          '',
+          'Co-authored-by: B <b@example.com>',
+        ].join('\n');
+        expect(utils.splitSquash(message, opts.headerPattern)).toEqual({
+          header:
+            'Update Node version to 20 (#202)\n\nCo-authored-by: B <b@example.com>',
+          inner: [
+            'fix: update Node version to 20',
+            'ci: update .github/workflows/test.yml\n\nCo-authored-by: A <a@example.com>',
+          ],
+        });
+      });
+
+      it('keeps a body ending a bullet with its footers', () => {
+        const message = [
+          'feat(api): widgets (#42)',
+          '',
+          '* feat(api): add widgets',
+          '',
+          'BREAKING CHANGE: widgets replace gadgets',
+          '* fix(api): handle nulls',
+        ].join('\n');
+        expect(utils.splitSquash(message, opts.headerPattern)!.inner).toEqual([
+          'feat(api): add widgets\n\nBREAKING CHANGE: widgets replace gadgets',
+          'fix(api): handle nulls',
+        ]);
+      });
+
+      it('does not split a body list of non-conventional items', () => {
+        // Modelled on d816f15.
+        const message = [
+          'feat(test.yml): add summary and changelog to release step',
+          '',
+          '* Adds a new step to write a summary for the release.',
+          '* Updates the id of the Autotag step to tag.',
+          '',
+          'This change improves readability.',
+        ].join('\n');
+        expect(utils.splitSquash(message, opts.headerPattern)).toBeUndefined();
+      });
+
+      it('does not split indented conventional bullets', () => {
+        const message = 'feat: x\n\nChanges:\n  * fix: y\n  - feat: z';
+        expect(utils.splitSquash(message, opts.headerPattern)).toBeUndefined();
+      });
+
+      it('treats a separator followed by prose as body text', () => {
+        const message = [
+          'Squash (#1)',
+          '',
+          '* fix: a',
+          '',
+          '---------',
+          '',
+          'Some closing remarks.',
+        ].join('\n');
+        expect(utils.splitSquash(message, opts.headerPattern)).toEqual({
+          header: 'Squash (#1)',
+          inner: ['fix: a\n\n---------\n\nSome closing remarks.'],
+        });
+      });
+
+      it('only uses the last separator of a nested squash', () => {
+        const message = [
+          'Outer (#50)',
+          '',
+          '* Inner title (#42)',
+          '',
+          '* feat(api): add widgets',
+          '',
+          '---------',
+          '',
+          'Co-authored-by: X <x@example.com>',
+          '',
+          '* fix(web): something',
+          '',
+          '---------',
+          '',
+          'Co-authored-by: Y <y@example.com>',
+        ].join('\n');
+        expect(utils.splitSquash(message, opts.headerPattern)).toEqual({
+          // "* Inner title (#42)" is not conventional, so it is not a boundary.
+          header:
+            'Outer (#50)\n\n* Inner title (#42)\n\nCo-authored-by: Y <y@example.com>',
+          inner: [
+            'feat(api): add widgets\n\n---------\n\nCo-authored-by: X <x@example.com>',
+            'fix(web): something',
+          ],
+        });
+      });
+    });
+
+    describe('scopes, ignore keywords and breaking changes', () => {
+      const squash = [
+        'feat(web): new page (#12)',
+        '',
+        '* feat(web): add page',
+        '',
+        '* fix(api)!: reject nulls',
+        '',
+        '* fix: typo',
+        '',
+        'BREAKING CHANGE: page URLs changed',
+        '',
+        '---------',
+        '',
+        'Co-authored-by: A <a@example.com>',
+      ].join('\n');
+      const run = (
+        mode: utils.SquashMode,
+        scopes: string[],
+        ignore = noIgnore
+      ) =>
+        utils.filterCommits(
+          [{ message: squash, hash: 'sha1' }],
+          noPaths,
+          scopes,
+          ignore,
+          mode,
+          opts
+        );
+      const messages = async (...args: Parameters<typeof run>) =>
+        (await run(...args)).map(({ message }) => message);
+
+      it('full: each eligible inner commit with its own footers; scope-less ones inherit', async () => {
+        expect(await messages('full', ['web'])).toEqual([
+          'feat(web): new page (#12)\n\nCo-authored-by: A <a@example.com>',
+          'feat(web): add page',
+          'fix: typo\n\nBREAKING CHANGE: page URLs changed',
+        ]);
+        expect(await messages('full', ['api'])).toEqual([
+          'fix(api)!: reject nulls',
+        ]);
+      });
+
+      it('fallback: a matched header carries breaking changes from eligible inner commits', async () => {
+        expect(await messages('fallback', [])).toEqual([
+          [
+            'feat(web): new page (#12)',
+            'Co-authored-by: A <a@example.com>',
+            'BREAKING CHANGE: reject nulls',
+            'BREAKING CHANGE: page URLs changed',
+          ].join('\n\n'),
+        ]);
+        // fix(api)! is out of scope for web; the scope-less "fix: typo" inherits web.
+        expect(await messages('fallback', ['web'])).toEqual([
+          [
+            'feat(web): new page (#12)',
+            'Co-authored-by: A <a@example.com>',
+            'BREAKING CHANGE: page URLs changed',
+          ].join('\n\n'),
+        ]);
+      });
+
+      it('fallback: an out-of-scope header falls back to eligible inner commits', async () => {
+        expect(await messages('fallback', ['api'])).toEqual([
+          'fix(api)!: reject nulls',
+        ]);
+      });
+
+      it('ignore keywords in an inner commit skip only that commit', async () => {
+        expect(await messages('full', [], ['typo'])).toEqual([
+          'feat(web): new page (#12)\n\nCo-authored-by: A <a@example.com>',
+          'feat(web): add page',
+          'fix(api)!: reject nulls',
+        ]);
+      });
+
+      it("ignore keywords in the squash's own message or trailers skip it entirely", async () => {
+        expect(await messages('full', [], ['new page'])).toEqual([]);
+        expect(await messages('fallback', [], ['a@example.com'])).toEqual([]);
+      });
+
+      it('off: the whole message is one commit, as written', async () => {
+        expect(await messages('off', [])).toEqual([squash]);
+        expect(await messages('off', [], ['typo'])).toEqual([]);
+      });
     });
 
     it('parses squash mode names and legacy booleans', () => {

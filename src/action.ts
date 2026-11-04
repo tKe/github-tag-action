@@ -135,7 +135,7 @@ export default async function main() {
     csv('scopes'),
     csv('ignore_keywords'),
     parseSquashMode(core.getInput('parse_squash_commits')),
-    config.parserOpts.headerPattern
+    config.parserOpts
   );
   let version = core.getInput('custom_tag');
   let releaseType = 'custom';

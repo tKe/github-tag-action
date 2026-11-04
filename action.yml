@@ -44,7 +44,7 @@ inputs:
     required: false
     default: '[no-release],[skip-release]'
   parse_squash_commits:
-    description: "Squash-commit bullet handling: off (default, same as false) analyzes only the commit's own message; fallback uses the bullets only when the header doesn't match the preset's header pattern; full (same as true) analyzes the header and every bullet."
+    description: 'Squash-commit handling: off (default, same as false) analyzes the message as written; fallback uses the squash header when it is conventional and eligible (breaking changes in its inner commits still apply), otherwise its inner commits; full (same as true) analyzes the header and every inner commit separately.'
     required: false
     default: 'off'
   tag_search_pattern:

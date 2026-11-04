@@ -134,7 +134,7 @@ async function main() {
     const rawCommits = await (0, utils_1.getCommits)(previous.commit.sha, commitRef);
     const rules = (0, utils_1.mapCustomReleaseRules)(core.getInput('custom_release_rules'));
     const config = await (0, commits_1.commitConfig)(rules);
-    const commits = await (0, utils_1.filterCommits)(rawCommits, csv('path_filter'), csv('scopes'), csv('ignore_keywords'), (0, utils_1.parseSquashMode)(core.getInput('parse_squash_commits')), config.parserOpts.headerPattern);
+    const commits = await (0, utils_1.filterCommits)(rawCommits, csv('path_filter'), csv('scopes'), csv('ignore_keywords'), (0, utils_1.parseSquashMode)(core.getInput('parse_squash_commits')), config.parserOpts);
     let version = core.getInput('custom_tag');
     let releaseType = 'custom';
     const force = pre
@@ -730,6 +730,7 @@ exports.mergeWithDefaultChangelogRules = mergeWithDefaultChangelogRules;
 exports.matchesBranch = matchesBranch;
 exports.escapeRegExp = escapeRegExp;
 exports.parseSquashMode = parseSquashMode;
+exports.splitSquash = splitSquash;
 exports.filterCommits = filterCommits;
 const core = __importStar(__nccwpck_require__(7484));
 const semver_1 = __nccwpck_require__(2088);
@@ -829,6 +830,10 @@ function escapeRegExp(value) {
 }
 // git autosquash markers are not conventional commits; skip them as bullets.
 const AUTOSQUASH_PREFIX = /^(amend|fixup|squash)!\s/i;
+// GitHub separates a squash's own trailers (e.g. Co-authored-by) from the
+// squashed commits with exactly this line.
+const SQUASH_SEPARATOR = '---------';
+const TRAILER = /^(?:BREAKING CHANGE|[A-Za-z][\w-]*): |^\s+\S/;
 function parseSquashMode(value) {
     const mode = value.trim().toLowerCase();
     if (mode === '' || mode === 'false' || mode === 'off')
@@ -839,10 +844,72 @@ function parseSquashMode(value) {
         return 'full';
     throw new Error('parse_squash_commits must be off, fallback, full, true or false.');
 }
-async function filterCommits(commits, paths, scopes, ignore, squash, headerPattern) {
+// Splits a squash commit message into its own message and its inner commits.
+// An inner commit starts at a column-0 "* " or "- " bullet whose text matches
+// the header pattern, and runs until the next one. Returns undefined when the
+// message has no such bullets.
+function splitSquash(message, headerPattern) {
+    const lines = message.split('\n');
+    const starts = lines.flatMap((line, index) => {
+        const text = index > 0 && line.match(/^[*-] (.+)$/)?.[1];
+        return text && (headerPattern.test(text) || AUTOSQUASH_PREFIX.test(text))
+            ? [index]
+            : [];
+    });
+    if (!starts.length)
+        return undefined;
+    let end = lines.length;
+    let trailers = [];
+    const separator = lines.lastIndexOf(SQUASH_SEPARATOR);
+    if (separator > starts[0]) {
+        const after = lines.slice(separator + 1).filter((line) => line.trim());
+        if (after.length && after.every((line) => TRAILER.test(line))) {
+            end = separator;
+            trailers = after;
+        }
+    }
+    const block = (from, to) => lines.slice(from, to).join('\n').trim();
+    const header = [block(0, starts[0]), trailers.join('\n')]
+        .filter(Boolean)
+        .join('\n\n');
+    const inner = starts.flatMap((start, i) => {
+        const text = lines[start].slice(2);
+        if (AUTOSQUASH_PREFIX.test(text))
+            return [];
+        const body = block(start + 1, starts[i + 1] ?? end);
+        return [body ? `${text}\n\n${body}` : text];
+    });
+    return { header, inner };
+}
+const scopeOf = (message) => message.match(/^[^\n]+?\(([^)]+)\)!?: /)?.[1];
+// The breaking-change footers an inner commit carries, as footer text to append
+// to its squash's header: its own note(s), or its subject when only the header
+// is marked breaking with "!".
+function breakingFooters(message, opts) {
+    const keywords = opts.noteKeywords?.length
+        ? opts.noteKeywords
+        : ['BREAKING CHANGE'];
+    const [first, ...rest] = message.split('\n');
+    const body = rest.join('\n');
+    const note = body.match(new RegExp(`^(?:${keywords.map(escapeRegExp).join('|')})[:\\s][\\s\\S]*`, 'm'));
+    if (note)
+        return note[0].trim();
+    const breaking = opts.breakingHeaderPattern?.exec(first);
+    if (breaking)
+        return `${keywords[0]}: ${breaking[breaking.length - 1]}`;
+    return undefined;
+}
+async function filterCommits(commits, paths, scopes, ignore, squash, opts) {
+    const ignored = (message) => ignore.some((keyword) => message.includes(keyword));
+    const inScope = (scope) => !scopes.length ||
+        (!!scope && scopes.some((pattern) => (0, minimatch_1.minimatch)(scope, pattern)));
     const result = [];
     for (const commit of commits) {
-        if (ignore.some((keyword) => commit.message.includes(keyword)))
+        const parts = squash === 'off'
+            ? undefined
+            : splitSquash(commit.message, opts.headerPattern);
+        // A squash is ignored as a whole only by a keyword in its own message.
+        if (ignored(parts ? parts.header : commit.message))
             continue;
         if (paths.length) {
             if (!commit.hash)
@@ -853,31 +920,36 @@ async function filterCommits(commits, paths, scopes, ignore, squash, headerPatte
                 (0, minimatch_1.minimatch)(file, path, { dot: true }))))
                 continue;
         }
-        const headerLine = commit.message.split('\n', 1)[0];
-        const messages = squash === 'full' ||
-            (squash === 'fallback' && !headerPattern.test(headerLine))
-            ? [
-                commit.message,
-                ...commit.message
-                    .split('\n')
-                    .slice(1)
-                    .flatMap((line) => {
-                    const match = line.match(/^\s*[*-] (.+?(?:\([^)]*\))?!?: .+)$/u);
-                    if (!match || AUTOSQUASH_PREFIX.test(match[1]))
-                        return [];
-                    return [match[1]];
-                }),
-            ]
-            : [commit.message];
-        for (const message of [...new Set(messages)]) {
-            if (ignore.some((keyword) => message.includes(keyword)))
-                continue;
-            const scope = message.match(/^[^\n]+?\(([^)]+)\)!?: /)?.[1];
-            if (scopes.length &&
-                (!scope || !scopes.some((pattern) => (0, minimatch_1.minimatch)(scope, pattern))))
-                continue;
-            result.push({ ...commit, message });
+        if (!parts) {
+            if (inScope(scopeOf(commit.message)))
+                result.push(commit);
+            continue;
         }
+        const headerLine = parts.header.split('\n', 1)[0];
+        const headerScope = scopeOf(parts.header);
+        const headerEligible = inScope(headerScope);
+        // Inner commits without a scope inherit the squash header's.
+        const inner = [...new Set(parts.inner)].filter((message) => !ignored(message) && inScope(scopeOf(message) ?? headerScope));
+        if (squash === 'fallback' &&
+            headerEligible &&
+            opts.headerPattern.test(headerLine)) {
+            const footers = inner.flatMap((message) => {
+                const footer = breakingFooters(message, opts);
+                if (!footer)
+                    return [];
+                core.info(`Squash commit ${commit.hash}: breaking change in "${message.split('\n', 1)[0]}" applies to "${headerLine}".`);
+                return [footer];
+            });
+            result.push({
+                ...commit,
+                message: [parts.header, ...footers].join('\n\n'),
+            });
+            continue;
+        }
+        if (headerEligible)
+            result.push({ ...commit, message: parts.header });
+        for (const message of inner)
+            result.push({ ...commit, message });
     }
     return result;
 }

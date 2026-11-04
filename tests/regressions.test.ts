@@ -239,6 +239,72 @@ test('squash parsing preserves breaking change footers', async () => {
   await action();
   expect(output).toHaveBeenCalledWith('new_version', '2.0.0');
 });
+describe('squash breaking changes', () => {
+  const squash = commit(
+    [
+      'feat(web): new page (#12)',
+      '',
+      '* feat(web): add page',
+      '',
+      'BREAKING CHANGE: page URLs changed',
+      '',
+      '* fix(api): reject nulls',
+      '',
+      '---------',
+      '',
+      'Co-authored-by: A <a@example.com>',
+    ].join('\n')
+  );
+  const changelog = () =>
+    output.mock.calls.find(([name]) => name === 'changelog')![1] as string;
+  const breaking = () =>
+    changelog().split('### ⚠ BREAKING CHANGES')[1]?.split('###')[0] ?? '';
+
+  test.each(['fallback', 'full'])(
+    '%s: a note ends at its inner commit and keeps the squash trailers out',
+    async (mode) => {
+      setInput('parse_squash_commits', mode);
+      commits.mockResolvedValue([squash]);
+      await action();
+      expect(output).toHaveBeenCalledWith('new_version', '2.0.0');
+      expect(breaking()).toContain('page URLs changed');
+      expect(breaking()).not.toContain('reject nulls');
+      expect(breaking()).not.toContain('Co-authored-by');
+    }
+  );
+  test('fallback: one changelog entry for the matched header', async () => {
+    setInput('parse_squash_commits', 'fallback');
+    commits.mockResolvedValue([squash]);
+    await action();
+    expect(changelog()).toContain('new page');
+    expect(changelog()).not.toContain('add page');
+    expect(changelog()).not.toContain('reject nulls');
+  });
+  test('fallback: a breaking change in an out-of-scope inner commit does not apply', async () => {
+    setInput('parse_squash_commits', 'fallback');
+    setInput('scopes', 'web');
+    commits.mockResolvedValue([
+      commit('feat(web): new page (#12)\n\n* fix(api)!: reject nulls'),
+    ]);
+    await action();
+    expect(output).toHaveBeenCalledWith('new_version', '1.1.0');
+  });
+  test('fallback: an out-of-scope header falls back to the inner commit', async () => {
+    setInput('parse_squash_commits', 'fallback');
+    setInput('scopes', 'api');
+    commits.mockResolvedValue([squash]);
+    await action();
+    expect(output).toHaveBeenCalledWith('new_version', '1.0.1');
+    expect(changelog()).toContain('reject nulls');
+    expect(changelog()).not.toContain('new page');
+  });
+  test('off: the message is analyzed as written', async () => {
+    setInput('parse_squash_commits', 'off');
+    commits.mockResolvedValue([squash]);
+    await action();
+    expect(output).toHaveBeenCalledWith('new_version', '2.0.0');
+  });
+});
 test('tag search pattern isolates a maintained major version', async () => {
   setInput('tag_search_pattern', 'v1.*');
   tags.mockResolvedValue([tag('v2.0.0'), tag('v1.3.0')]);
